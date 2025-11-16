@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>App Firestore Extendida</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js";
+  </script>
+  <!-- Mermaid.js -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true });</script>
+  <!-- Firebase SDK -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getFirestore, collection, addDoc, getDocs, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyB8rdHr_OVbrQBRV8WqHzWsEXpoZTG0ECc",
+      authDomain: "resumen-pdf-ebcf1.firebaseapp.com",
+      projectId: "resumen-pdf-ebcf1",
+      storageBucket: "resumen-pdf-ebcf1.appspot.com",
+      messagingSenderId: "1047266528606",
+      appId: "1:1047266528606:web:a47aef0f6e3bae524613cf"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    window._firebase = { db, collection, addDoc, getDocs, query, orderBy };
+  </script>
+  <!-- Librería lamejs para exportar MP3 -->
+  <script src="https://cdn.jsdelivr.net/npm/lamejs/lame.min.js"></script>
+  <style>
+    body { margin: 0; font-family: sans-serif; background: #0f172a; color: #e2e8f0; }
+    header { background: #1e293b; padding: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    header input, header button, header select { padding: 0.5rem; font-size: 1rem; border-radius: 4px; border: none; }
+    header button { background: #334155; color: #e2e8f0; cursor: pointer; }
+    main { display: grid; grid-template-columns: 1fr 1fr; height: calc(100vh - 60px); }
+    .pane { padding: 1rem; overflow-y: auto; }
+    #pdfCanvas { background: #f1f5f9; max-width: 100%; border: 1px solid #475569; }
+    #summaryExpanded {
+      font-size: 1.2rem;
+      line-height: 1.6;
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #475569;
+      padding: 0.5rem;
+      border-radius: 4px;
+      min-height: 240px;
+      margin-top: 1rem;
+    }
+    #summaryExpanded strong { color: #facc15; font-weight: bold; }
+    #summaryVisual {
+      min-height: 100px;
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #475569;
+      padding: 0.5rem;
+      border-radius: 4px;
+      margin-top: 1rem;
+    }
+    .quiz-card {
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      min-height: 120px;
+      margin: 0.5rem;
+      display: inline-block;
+    }
+    .quiz-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transition: transform 0.8s;
+      transform-style: preserve-3d;
+      cursor: pointer;
+    }
+    .quiz-card.flipped .quiz-inner { transform: rotateY(180deg); }
+    .quiz-front, .quiz-back {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      backface-visibility: hidden;
+      border: 1px solid #64748b;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      box-sizing: border-box;
+      word-wrap: break-word;
+    }
+    .quiz-front { background: #1e293b; color: #e2e8f0; }
+    .quiz-back { background: #22c55e; color: #0f172a; transform: rotateY(180deg); }
+    #firestoreShared {
+      background: #1e293b;
+      padding: 1rem;
+      border-top: 2px solid #334155;
+      margin-top: 1rem;
+    }
+    #firestoreShared input, #firestoreShared select, #firestoreShared button {
+      margin: 0.3rem;
+      padding: 0.4rem;
+      border-radius: 4px;
+      border: none;
+      font-size: 0.9rem;
+    }
+    #firestoreShared button { background: #334155; color: #e2e8f0; cursor: pointer; }
+    #firestoreTable {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1rem;
+    }
+    #firestoreTable th, #firestoreTable td {
+      border: 1px solid #475569;
+      padding: 0.5rem;
+      text-align: left;
+    }
+    #firestoreTable th { background: #334155; }
+  </style>
+</head>
+<body>
+  <header>
+    <input type="file" id="pdfFile" accept="application/pdf" />
+    <button id="zoomIn">Zoom +</button>
+    <button id="zoomOut">Zoom -</button>
+    <button id="prevPage">Anterior</button>
+    <button id="nextPage">Siguiente</button>
+    <button id="summarize">Resumir</button>
+    <button id="expand">Ampliar</button>
+    <button id="speak">Leer</button>
+    <button id="stopSpeak">Detener</button>
+    <button id="visualize">Esquema</button>
+    <button id="makeQuiz">Quiz</button>
+    <button id="saveFirestore">Guardar</button>
+    <button id="loadFirestore">Ver todo</button>
+    <!-- Botón nuevo para descargar el audio del resumen en MP3 -->
+    <button id="downloadAudio">Descargar MP3</button>
+    <!-- Controles de voz -->
+    <select id="voiceSelect"></select>
+    <label for="rateControl">Velocidad:</label>
+    <input type="range" id="rateControl" min="0.5" max="2" step="0.1" value="1" />
+  </header>
+
+  <main>
+    <div class="pane">
+      <canvas id="pdfCanvas"></canvas>
+
+      <h2>Esquema visual</h2>
+      <textarea id="summaryVisual" placeholder="Aquí aparecerá el esquema (Mermaid)"></textarea>
+
+      <section id="firestoreShared">
+        <h2>Firestore compartido</h2>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <input id="filterText" type="text" placeholder="Filtrar por texto del resumen" />
+          <select id="orderSelect">
+            <option value="desc">Orden: fecha ↓</option>
+            <option value="asc">Orden: fecha ↑</option>
+          </select>
+          <button id="clearTable">Limpiar listado</button>
+          <button id="exportJson">Exportar JSON</button>
+          <input id="importJson" type="file" accept="application/json" />
+        </div>
+        <table id="firestoreTable">
+          <thead>
+            <tr><th>Página</th><th>Resumen</th><th>Quiz</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </div>
+
+    <div class="pane">
+      <h2>Resumen ampliado</h2>
+      <div id="summaryExpanded" contenteditable="true" aria-label="Resumen ampliado editable"></div>
+
+      <h2>Quiz</h2>
+      <div id="quizGrid" aria-live="polite"></div>
+    </div>
+  </main>
+  <script>
+    const state = {
+      pdfDoc: null,
+      page: 1,
+      scale: 1.5,
+      rawTexts: new Map(),
+      summaries: new Map(),
+      quizzes: new Map()
+    };
+
+    const canvas = document.getElementById("pdfCanvas");
+    const ctx = canvas.getContext("2d");
+
+    async function renderPage(pageNum) {
+      const page = await state.pdfDoc.getPage(pageNum);
+      const viewport = page.getViewport({ scale: state.scale });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: ctx, viewport }).promise;
+
+      const textContent = await page.getTextContent();
+      const text = textContent.items.map(item => item.str).join(" ");
+      state.rawTexts.set(pageNum, text);
+
+      // Acciones automáticas al renderizar
+      summarizeText(text);
+      expandText(text);
+      visualizeText(text);
+      generateQuiz(text);
+    }
+
+    document.getElementById("pdfFile").addEventListener("change", async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const bytes = new Uint8Array(reader.result);
+          state.pdfDoc = await pdfjsLib.getDocument({ data: bytes }).promise;
+          state.page = 1;
+          renderPage(state.page);
+        } catch (error) {
+          console.error("Error al cargar el PDF:", error);
+          alert("No se pudo cargar el PDF. Verifica el archivo.");
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    document.getElementById("zoomIn").onclick = () => {
+      state.scale += 0.2;
+      renderPage(state.page);
+    };
+
+    document.getElementById("zoomOut").onclick = () => {
+      state.scale = Math.max(0.5, state.scale - 0.2);
+      renderPage(state.page);
+    };
+
+    document.getElementById("prevPage").onclick = () => {
+      if (!state.pdfDoc) return;
+      if (state.page > 1) state.page--;
+      renderPage(state.page);
+    };
+
+    document.getElementById("nextPage").onclick = () => {
+      if (!state.pdfDoc) return;
+      if (state.page < state.pdfDoc.numPages) state.page++;
+      renderPage(state.page);
+    };
+
+    function highlightKeywords(text) {
+      const words = text.split(/\s+/);
+      const keywords = words.filter(w => w.length > 6).slice(0, 6);
+      let highlighted = text;
+      keywords.forEach(word => {
+        const regex = new RegExp(`\\b(${word})\\b`, "gi");
+        highlighted = highlighted.replace(regex, "<strong>$1</strong>");
+      });
+      return highlighted;
+    }
+
+    function summarizeText(text) {
+      const sentences = text.split(/[.!?]\s+/).filter(Boolean);
+      const summary = sentences.slice(0, 2).join(". ") + (sentences.length ? "." : "");
+      document.getElementById("summaryExpanded").innerHTML = highlightKeywords(summary);
+      state.summaries.set(state.page, summary);
+    }
+
+    function expandText(text) {
+      const sentences = text.split(/[.!?]\s+/).filter(Boolean);
+      const expanded = sentences.slice(0, 5).join(". ") + (sentences.length ? "." : "");
+      document.getElementById("summaryExpanded").innerHTML = highlightKeywords(expanded);
+    }
+
+    function visualizeText(text) {
+      const keywords = text.split(/\s+/).filter(w => w.length > 6).slice(0, 6);
+      // Pequeño grafo lineal con palabras clave (Mermaid)
+      const nodes = keywords.map((k, i) => `N${i}["${k}"]`).join("\n");
+      const edges = keywords.slice(1).map((_, i) => `N${i}-->N${i+1}`).join("\n");
+      const diagram = `graph TD\n${nodes}\n${edges}`;
+      document.getElementById("summaryVisual").value = diagram;
+    }
+
+    // Preguntas cortas y variadas, estilo profesor
+    function generateQuiz(text) {
+      const sentences = text.split(/[.!?]\s+/).filter(Boolean).slice(0, 2); // tomamos 2 frases
+      const cards = [];
+
+      sentences.forEach((s, i) => {
+        cards.push({ question: `¿Qué significa esta frase?`, answer: s });
+        cards.push({ question: `¿Qué consecuencia se deduce de ella?`, answer: s });
+        cards.push({ question: `¿Cómo aplicarías esta idea en la vida real?`, answer: s });
+      });
+
+      state.quizzes.set(state.page, cards);
+      renderQuizCards(cards);
+    }
+
+    function renderQuizCards(cards) {
+      const grid = document.getElementById("quizGrid");
+      grid.innerHTML = "";
+      cards.forEach(card => {
+        const div = document.createElement("div");
+        div.className = "quiz-card";
+        div.innerHTML = `
+          <div class="quiz-inner">
+            <div class="quiz-front">${card.question}</div>
+            <div class="quiz-back">${card.answer}</div>
+          </div>`;
+        div.onclick = () => {
+          div.classList.toggle("flipped");
+          const utterance = new SpeechSynthesisUtterance(card.answer);
+          utterance.voice = selectedVoice;
+          utterance.rate = parseFloat(document.getElementById("rateControl").value);
+          speechSynthesis.speak(utterance);
+        };
+        grid.appendChild(div);
+      });
+    }
+    // Botones de acciones directas
+    document.getElementById("summarize").onclick = () => {
+      const t = state.rawTexts.get(state.page);
+      if (t) summarizeText(t);
+    };
+
+    document.getElementById("expand").onclick = () => {
+      const t = state.rawTexts.get(state.page);
+      if (t) expandText(t);
+    };
+
+    document.getElementById("visualize").onclick = () => {
+      const t = state.rawTexts.get(state.page);
+      if (t) visualizeText(t);
+    };
+
+    document.getElementById("makeQuiz").onclick = () => {
+      const t = state.rawTexts.get(state.page);
+      if (t) generateQuiz(t);
+    };
+
+    // --- Control de voz ---
+    let voices = [];
+    let selectedVoice = null;
+
+    function populateVoices() {
+      voices = speechSynthesis.getVoices();
+      const select = document.getElementById("voiceSelect");
+      select.innerHTML = "";
+      voices.forEach((voice, i) => {
+        const option = document.createElement("option");
+        option.value = i;
+        option.textContent = `${voice.name} (${voice.lang})`;
+        select.appendChild(option);
+      });
+      if (voices.length > 0) {
+        selectedVoice = voices.find(v => v.lang.startsWith("es")) || voices[0];
+        const defaultIndex = voices.indexOf(selectedVoice);
+        document.getElementById("voiceSelect").value = defaultIndex;
+      }
+    }
+
+    populateVoices();
+    speechSynthesis.onvoiceschanged = populateVoices;
+
+    document.getElementById("voiceSelect").onchange = e => {
+      selectedVoice = voices[parseInt(e.target.value, 10)];
+    };
+
+    document.getElementById("speak").onclick = () => {
+      const utterance = new SpeechSynthesisUtterance(document.getElementById("summaryExpanded").innerText);
+      utterance.voice = selectedVoice;
+      utterance.rate = parseFloat(document.getElementById("rateControl").value);
+      speechSynthesis.speak(utterance);
+    };
+
+    document.getElementById("stopSpeak").onclick = () => {
+      speechSynthesis.cancel();
+    };
+
+    // --- Firestore ---
+    document.getElementById("saveFirestore").onclick = async () => {
+      const { db, collection, addDoc } = window._firebase;
+      const summary = document.getElementById("summaryExpanded").innerText;
+      const raw = state.rawTexts.get(state.page) || "";
+      const quiz = state.quizzes.get(state.page) || [];
+      try {
+        await addDoc(collection(db, "pdfs"), {
+          page: state.page,
+          createdAt: new Date().toISOString(),
+          summary,
+          rawText: raw,
+          quiz
+        });
+        alert("Guardado en Firestore.");
+      } catch (e) {
+        console.error(e);
+        alert("Error al guardar en Firestore.");
+      }
+    };
+
+    document.getElementById("loadFirestore").onclick = async () => {
+      const { db, collection, getDocs, query, orderBy } = window._firebase;
+      const order = document.getElementById("orderSelect").value;
+      const q = query(collection(db, "pdfs"), orderBy("page", order === "asc" ? "asc" : "desc"));
+      try {
+        const snapshot = await getDocs(q);
+        const tbody = document.querySelector("#firestoreTable tbody");
+        tbody.innerHTML = "";
+        snapshot.forEach(doc => {
+          const data = doc.data();
+          const row = document.createElement("tr");
+          const questions = (data.quiz || []).map(q => q.question).join("<br>");
+          row.innerHTML = `<td>${data.page}</td><td>${data.summary}</td><td>${questions}</td>`;
+          tbody.appendChild(row);
+        });
+      } catch (e) {
+        console.error(e);
+        alert("Error al cargar desde Firestore.");
+      }
+    };
+
+    document.getElementById("clearTable").onclick = () => {
+      document.querySelector("#firestoreTable tbody").innerHTML = "";
+    };
+
+    document.getElementById("exportJson").onclick = () => {
+      const rows = Array.from(document.querySelectorAll("#firestoreTable tbody tr")).map(tr => {
+        const cells = tr.querySelectorAll("td");
+        return {
+          page: cells[0].textContent,
+          summary: cells[1].textContent,
+          quizQuestions: cells[2].innerHTML.split("<br>")
+        };
+      });
+      const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "firestore_export.json";
+      a.click();
+    };
+
+    document.getElementById("importJson").addEventListener("change", async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      const data = JSON.parse(text);
+      const tbody = document.querySelector("#firestoreTable tbody");
+      tbody.innerHTML = "";
+      data.forEach(item => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${item.page}</td><td>${item.summary}</td><td>${(item.quizQuestions || []).join("<br>")}</td>`;
+        tbody.appendChild(tr);
+      });
+    });
+
+    // --- Descargar audio del resumen en MP3 ---
+    document.getElementById("downloadAudio").onclick = async () => {
+      const summaryText = document.getElementById("summaryExpanded").innerText.trim();
+      if (!summaryText) {
+        alert("No hay resumen para convertir a audio.");
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(summaryText);
+      utterance.voice = selectedVoice;
+      utterance.rate = parseFloat(document.getElementById("rateControl").value);
+
+      // Capturar audio con Web Audio API
+      const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      const dest = audioContext.createMediaStreamDestination();
+      const recorder = new MediaRecorder(dest.stream);
+
+      const chunks = [];
+      recorder.ondataavailable = e => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: "audio/webm" });
+        // Convertir a MP3 usando lamejs
+        const reader = new FileReader();
+        reader.onload = () => {
+          const buffer = new Uint8Array(reader.result);
+          const wav = lamejs.WavHeader.readHeader(buffer);
+          const samples = new Int16Array(buffer.subarray(wav.dataOffset, wav.dataOffset + wav.dataLength));
+          const mp3enc = new lamejs.Mp3Encoder(1, wav.sampleRate, 128);
+          const mp3Data = [];
+          const mp3buf = mp3enc.encodeBuffer(samples);
+          if (mp3buf.length > 0) mp3Data.push(mp3buf);
+          const end = mp3enc.flush();
+          if (end.length > 0) mp3Data.push(end);
+          const mp3Blob = new Blob(mp3Data, { type: "audio/mp3" });
+          const url = URL.createObjectURL(mp3Blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "resumen_audio.mp3";
+          a.click();
+        };
+        reader.readAsArrayBuffer(blob);
+      };
+
+      recorder.start();
+      speechSynthesis.speak(utterance);
+
+      const approxMs = Math.max(6000, summaryText.length * 65);
+      setTimeout(() => {
+        try { recorder.stop(); } catch (e) { /* noop */ }
+      }, approxMs);
+    };
+  </script>
+</body>
+</html>
